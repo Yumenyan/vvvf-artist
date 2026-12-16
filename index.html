@@ -98,6 +98,7 @@
   <section class="panel row">
     <button class="btn primary" id="play">▶ 再生</button>
     <label class="chk"><input type="checkbox" id="lInv" checked> インバーター音</label>
+    <label class="chk"><input type="checkbox" id="lMag" checked> 磁励音</label>
     <label class="chk"><input type="checkbox" id="lGear" checked> 歯車音</label>
     <label class="chk"><input type="checkbox" id="lRoll" checked> 走行音</label>
     <div style="flex:1;min-width:160px" class="row">
@@ -132,6 +133,42 @@ const PRESETS = {
       { below: Infinity, type: 'one' },
     ],
     oneP: 70,              // 1パルスに入る周波数（V/f の基準）
+    magnetic: [],          // 磁励音（基本波の n 倍）。E233タイプはステップ1の音を維持
+  },
+  // 三菱フルSiC：非同期1200Hz(±100Hz拡散) → 27P。低速域の14倍音が目立つ
+  // ※ギア比・極数・切替周波数・27P以降のモードは暫定（資料待ち）
+  mitsubishi_sic: {
+    name: '三菱フルSiC（小田急5000形タイプ）',
+    motor: 'IM', polePairs: 2,
+    gearRatio: 98 / 15, pinionTeeth: 15, wheelDiameter: 0.82,
+    maxAccel: 2.5, maxDecel: 4.2,
+    constTorqueUntil: 45, constPowerUntil: 80,
+    slipFreq: 2.2, regenCutoff: 6,
+    modes: [
+      { below: 44, type: 'async', carrier: 1200, spread: 100 },
+      { below: Infinity, type: 'sync', pulses: 27 },
+    ],
+    oneP: 108,
+    // 低速域の14倍音：基本波の14倍の周波数。周波数が上がるにつれて薄くなる
+    magnetic: [{ n: 14, gain: 1.6, fadeAbove: 55 }],
+  },
+  // 東芝IGBT(PMSM)：非同期1000Hz(250Hz重畳) → 重畳なし → 3P → 1P
+  // ※極対数・ギア比・切替周波数は暫定（資料待ち）
+  toshiba_pmsm: {
+    name: '東芝IGBT PMSM（東京メトロ16000系タイプ）',
+    motor: 'PMSM', polePairs: 2,
+    gearRatio: 98 / 15, pinionTeeth: 15, wheelDiameter: 0.82,
+    maxAccel: 3.3, maxDecel: 4.2,
+    constTorqueUntil: 40, constPowerUntil: 75,
+    slipFreq: 0, regenCutoff: 6,
+    modes: [
+      { below: 26, type: 'async', carrier: 1000, spread: 0, superpose: { freq: 250, depth: 0.5 } },
+      { below: 55, type: 'async', carrier: 1000, spread: 0 },
+      { below: 80, type: 'sync', pulses: 3 },
+      { below: Infinity, type: 'one' },
+    ],
+    oneP: 80,
+    magnetic: [{ n: 6, gain: 0.35, fadeAbove: 90 }, { n: 12, gain: 0.18, fadeAbove: 90 }],
   },
 };
 
@@ -145,14 +182,14 @@ class VVVFEngine {
     this.torque = 0;                   // -1..+1（実際の出力トルク）
     this.gate = 0;                     // 0..1 ゲート出力（クリック防止の平滑化つき）
     this.theta = 0;                    // 電気角
-    this.carrierPhase = 0;
+    this.carrierPhase = 0; this.carrierPhase2 = 0;
     this.carrierNow = 750;
     this.iA = 0; this.iB = 0;          // 高調波電流（音の元）
     this.hpA = 0; this.hpB = 0; this.hpXA = 0; this.hpXB = 0;
     this.gearPhase = 0;
     this.noiseLP = [0, 0, 0, 0];
     this.rumble = [0, 0];
-    this.layers = { inverter: true, gear: true, rolling: true };
+    this.layers = { inverter: true, gear: true, rolling: true, magnetic: true };
     this.volume = 0.6;
     this.seed = 12345;
     this.status = { freq: 0, carrier: 0, mode: '-', rpm: 0 };
@@ -260,6 +297,9 @@ class VVVFEngine {
     const rollCut = Math.min(0.5, TAU * (180 + this.speed * 6) / this.sr);
     const rumbleCut = TAU * 70 / this.sr;
     const hpCoef = Math.exp(-TAU * 120 / this.sr); // 放射効率を模した高域通過
+    // 磁励音：基本波の整数倍の純音。周波数が上がると fadeAbove に向けて薄くなる
+    const mag = this.layers.magnetic ? p.magnetic : [];
+    const magAmp = mag.map((m) => 0.02 * m.gain * (0.3 + 0.7 * load) * Math.max(0, 1 - st.freq / m.fadeAbove));
 
     let carrierShown = 0;
     for (let i = 0; i < n; i++) {
@@ -286,6 +326,13 @@ class VVVFEngine {
               }
               const x = this.carrierPhase;
               tri = 4 * Math.abs(x - 0.5) - 1;
+              if (mode.superpose) {
+                // 重畳：低い周波数の三角波をキャリアに足し合わせる
+                this.carrierPhase2 += mode.superpose.freq * dts;
+                if (this.carrierPhase2 >= 1) this.carrierPhase2 -= 1;
+                const tri2 = 4 * Math.abs(this.carrierPhase2 - 0.5) - 1;
+                tri = (tri + mode.superpose.depth * tri2) / (1 + mode.superpose.depth);
+              }
             } else {
               // 同期：信号波の位相にキャリアを固定（1/4波対称になる位置合わせ）
               let x = (mode.pulses * th) / TAU + 0.25;
@@ -332,8 +379,11 @@ class VVVFEngine {
       const rollL = rollAmp * (nz[1] * 2.2 + this.rumble[0] * 6);
       const rollR = rollAmp * (nz[3] * 2.2 + this.rumble[1] * 6);
 
-      const l = (inv + gear + rollL) * this.volume;
-      const r = (inv2 + gear + rollR) * this.volume;
+      let mg = 0;
+      for (let q = 0; q < mag.length; q++) mg += magAmp[q] * Math.sin(mag[q].n * this.theta);
+      mg *= this.gate;
+      const l = (inv + gear + mg + rollL) * this.volume;
+      const r = (inv2 + gear + mg + rollR) * this.volume;
       outL[i] = Math.tanh(l);
       outR[i] = Math.tanh(r);
     }
@@ -345,7 +395,7 @@ class VVVFEngine {
       speed: this.speed,
       freq: on ? st.freq : 0,
       carrier: on ? carrierShown : 0,
-      mode: on ? (mode.type === 'async' ? '非同期' : mode.type === 'sync' ? mode.pulses + 'P' : '1P') : '-',
+      mode: on ? (mode.type === 'async' ? (mode.superpose ? '非同期(重畳)' : '非同期') : mode.type === 'sync' ? mode.pulses + 'P' : '1P') : '-',
       rpm: (st.fr / p.polePairs) * 60,
       torque: this.torque,
       gate: on,
@@ -459,9 +509,9 @@ registerProcessor('vvvf-processor', VVVFProcessor);
   $('play').onclick = () => (playing ? stop() : start());
   $('vol').oninput = (e) => send({ type: 'volume', value: +e.target.value });
   function sendLayers() {
-    send({ type: 'layers', value: { inverter: $('lInv').checked, gear: $('lGear').checked, rolling: $('lRoll').checked } });
+    send({ type: 'layers', value: { inverter: $('lInv').checked, gear: $('lGear').checked, rolling: $('lRoll').checked, magnetic: $('lMag').checked } });
   }
-  ['lInv', 'lGear', 'lRoll'].forEach((id) => ($(id).onchange = sendLayers));
+  ['lInv', 'lMag', 'lGear', 'lRoll'].forEach((id) => ($(id).onchange = sendLayers));
 
   let dragging = false;
   $('speedSlider').addEventListener('pointerdown', () => (dragging = true));
@@ -481,7 +531,7 @@ registerProcessor('vvvf-processor', VVVFProcessor);
 
   // 変調パターンのグラフ（全トルク力行時のキャリア周波数を速度ごとに描く）
   const g = $('graph'), gc = g.getContext('2d');
-  let curve = [];
+  let curve = [], yMax = 1000;
   function buildCurve() {
     const e = new Core.VVVFEngine(48000, presetKey);
     e.torque = 1;
@@ -493,9 +543,11 @@ registerProcessor('vvvf-processor', VVVFProcessor);
       const c = m.type === 'async' ? m.carrier : m.type === 'sync' ? m.pulses * s.freq : s.freq;
       curve.push([v, c, m]);
     }
+    const top = Math.max(...curve.map((c) => c[1]));
+    yMax = Math.max(1000, Math.ceil(top / 500) * 500);
   }
   const X = (v) => 40 + (v / 130) * (g.width - 60);
-  const Y = (f) => g.height - 26 - (f / 1000) * (g.height - 44);
+  const Y = (f) => g.height - 26 - (f / yMax) * (g.height - 44);
   const base = document.createElement('canvas'); // 静的部分のキャッシュ
   base.width = g.width; base.height = g.height;
   function drawGraph() {
@@ -504,7 +556,8 @@ registerProcessor('vvvf-processor', VVVFProcessor);
     gc.clearRect(0, 0, g.width, g.height);
     gc.font = '11px ui-monospace, monospace';
     gc.strokeStyle = '#2c3034'; gc.fillStyle = '#8a9096'; gc.lineWidth = 1;
-    for (let f = 0; f <= 1000; f += 250) {
+    const step = yMax > 2000 ? 1000 : 250;
+    for (let f = 0; f <= yMax; f += step) {
       gc.beginPath(); gc.moveTo(X(0), Y(f)); gc.lineTo(X(130), Y(f)); gc.stroke();
       gc.fillText(f, 4, Y(f) + 4);
     }
@@ -513,12 +566,15 @@ registerProcessor('vvvf-processor', VVVFProcessor);
     curve.forEach(([v, c], i) => (i ? gc.lineTo(X(v), Y(c)) : gc.moveTo(X(v), Y(c))));
     gc.stroke();
     // モード名
-    let last = null;
+    let last = null, lastEnd = -1e9;
     gc.fillStyle = '#c6f432';
     for (const [v, , m] of curve) {
       if (m !== last) {
-        const t = m.type === 'async' ? `非同期 ${m.carrier}Hz±${m.spread}` : m.type === 'sync' ? `${m.pulses}P` : '1P';
-        gc.fillText(t, X(v) + 4, 14);
+        let t = '1P';
+        if (m.type === 'async') t = `非同期 ${m.carrier}Hz` + (m.spread ? `±${m.spread}` : '') + (m.superpose ? ` 重畳${m.superpose.freq}` : '');
+        else if (m.type === 'sync') t = `${m.pulses}P`;
+        const x = X(v) + 4, w = gc.measureText(t).width;
+        if (x > lastEnd + 6) { gc.fillText(t, x, 14); lastEnd = x + w; }
         last = m;
       }
     }
@@ -541,7 +597,7 @@ registerProcessor('vvvf-processor', VVVFProcessor);
     gc.drawImage(base, 0, 0);
     if (s.gate) {
       gc.fillStyle = '#ffffff';
-      gc.beginPath(); gc.arc(X(s.speed), Y(Math.min(1000, s.carrier)), 5, 0, Math.PI * 2); gc.fill();
+      gc.beginPath(); gc.arc(X(s.speed), Y(Math.min(yMax, s.carrier)), 5, 0, Math.PI * 2); gc.fill();
     }
     requestAnimationFrame(frame);
   }
