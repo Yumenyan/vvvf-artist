@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VVVF Artist</title>
+<style>
+  :root {
+    --bg: #0d0f10; --panel: #17191b; --panel2: #1f2225; --line: #2c3034;
+    --text: #e8eaec; --dim: #8a9096; --accent: #c6f432; --brake: #6fa8ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: .02em; }
+  header h1 span { color: var(--accent); }
+  header .sub { color: var(--dim); font-size: 12px; letter-spacing: .12em; }
+  header .status { margin-left: auto; color: var(--dim); font-size: 12px; font-family: ui-monospace, monospace; }
+  main { max-width: 980px; margin: 0 auto; padding: 18px; display: grid; gap: 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+  .speed { font-size: 64px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .speed small { font-size: 18px; color: var(--dim); font-weight: 400; margin-left: 6px; }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(110px, 1fr)); gap: 10px 18px; flex: 1; }
+  .stat .k { color: var(--dim); font-size: 12px; }
+  .stat .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .v.accent { color: var(--accent); }
+  .badge { display: inline-block; font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--panel2); color: var(--dim); }
+  .badge.power { color: var(--accent); background: #2a3510; }
+  .badge.brake { color: var(--brake); background: #142338; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .notches { display: flex; gap: 6px; flex-wrap: wrap; }
+  .notches button {
+    min-width: 52px; padding: 12px 0; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--panel2); color: var(--text); font-weight: 700; font-size: 15px; cursor: pointer;
+  }
+  .notches button.b { color: var(--brake); }
+  .notches button.p { color: var(--accent); }
+  .notches button.on.b { background: var(--brake); color: #0b1422; }
+  .notches button.on.n { background: #d0d4d8; color: #111; }
+  .notches button.on.p { background: var(--accent); color: #141a05; }
+  .btn {
+    padding: 10px 18px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2);
+    color: var(--text); font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary { background: #e8eaec; color: #111; }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; color: var(--dim); font-size: 14px; cursor: pointer; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  canvas { width: 100%; height: 220px; display: block; }
+  .hint { color: var(--dim); font-size: 12px; }
+  select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>VVVF <span>Artist</span></h1>
+  <div class="sub">SOUND ENGINE · STEP 1 PREVIEW</div>
+  <div class="status" id="status">停止中</div>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="row">
+      <div>
+        <div><span class="badge" id="stateBadge">惰行</span></div>
+        <div class="speed" id="speed">0.0<small>km/h</small></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="k">インバーター周波数</div><div class="v" id="freq">0.0 Hz</div></div>
+        <div class="stat"><div class="k">キャリア周波数</div><div class="v" id="carrier">-</div></div>
+        <div class="stat"><div class="k">パルスモード</div><div class="v accent" id="mode">-</div></div>
+        <div class="stat"><div class="k">モーター回転数</div><div class="v" id="rpm">0 rpm</div></div>
+      </div>
+    </div>
+    <div style="margin-top:14px">
+      <input type="range" id="speedSlider" min="0" max="130" step="0.1" value="0">
+      <div class="hint">スライダーで速度を直接変えられます（試聴用）</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>変調パターン（キャリア周波数 / 速度）</h2>
+    <canvas id="graph" width="940" height="220"></canvas>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="justify-content: space-between">
+      <h2 style="margin:0">マスコン <span id="notchLabel" style="color:var(--dim);font-weight:400">N</span></h2>
+      <select id="preset"></select>
+    </div>
+    <div class="notches" id="notches" style="margin-top:12px"></div>
+    <div class="hint" style="margin-top:8px">キーボード：↑ / W で力行側、↓ / S でブレーキ側、N で切、Space で再生 / 停止</div>
+  </section>
+
+  <section class="panel row">
+    <button class="btn primary" id="play">▶ 再生</button>
+    <label class="chk"><input type="checkbox" id="lInv" checked> インバーター音</label>
+    <label class="chk"><input type="checkbox" id="lGear" checked> 歯車音</label>
+    <label class="chk"><input type="checkbox" id="lRoll" checked> 走行音</label>
+    <div style="flex:1;min-width:160px" class="row">
+      <span class="hint">音量</span><input type="range" id="vol" min="0" max="1" step="0.01" value="0.6" style="flex:1">
+    </div>
+  </section>
+</main>
+
+<!-- ==================== 音エンジン本体（AudioWorkletでもNodeでも動く） ==================== -->
+<script id="dsp-core" type="text/plain">
+const TAU = Math.PI * 2;
+
+// 形式ごとの設定。modes は インバーター周波数[Hz] の上限で区切ったパルスモード表。
+// ※切替周波数・加速度などは録音との照合前の暫定値
+const PRESETS = {
+  mitsubishi_igbt: {
+    name: '三菱IGBT（E233系タイプ）',
+    motor: 'IM',           // IM=誘導電動機, PMSM=永久磁石同期電動機
+    polePairs: 2,          // 4極
+    gearRatio: 87 / 14,
+    pinionTeeth: 14,
+    wheelDiameter: 0.82,   // m（新品860mmと摩耗限度の中間）
+    maxAccel: 2.5,         // km/h/s（P5）
+    maxDecel: 4.2,         // km/h/s（B5）
+    constTorqueUntil: 45,  // km/h ここまで定トルク
+    constPowerUntil: 80,   // km/h ここまで定出力、以降は特性領域
+    slipFreq: 2.2,         // Hz（全トルク時）
+    regenCutoff: 6,        // km/h 以下は回生をやめて空制に切替（ゲートオフ）
+    modes: [
+      { below: 58, type: 'async', carrier: 750, spread: 50 },
+      { below: 70, type: 'sync', pulses: 3 },
+      { below: Infinity, type: 'one' },
+    ],
+    oneP: 70,              // 1パルスに入る周波数（V/f の基準）
+  },
+};
+
+class VVVFEngine {
+  constructor(sampleRate, presetKey) {
+    this.sr = sampleRate;
+    this.os = 8;                       // PWM計算のオーバーサンプリング倍率
+    this.setPreset(presetKey || 'mitsubishi_igbt');
+    this.notch = 0;                    // -5..+5
+    this.speed = 0;                    // km/h
+    this.torque = 0;                   // -1..+1（実際の出力トルク）
+    this.gate = 0;                     // 0..1 ゲート出力（クリック防止の平滑化つき）
+    this.theta = 0;                    // 電気角
+    this.carrierPhase = 0;
+    this.carrierNow = 750;
+    this.iA = 0; this.iB = 0;          // 高調波電流（音の元）
+    this.hpA = 0; this.hpB = 0; this.hpXA = 0; this.hpXB = 0;
+    this.gearPhase = 0;
+    this.noiseLP = [0, 0, 0, 0];
+    this.rumble = [0, 0];
+    this.layers = { inverter: true, gear: true, rolling: true };
+    this.volume = 0.6;
+    this.seed = 12345;
+    this.status = { freq: 0, carrier: 0, mode: '-', rpm: 0 };
+  }
+
+  setPreset(key) {
+    this.presetKey = key;
+    this.p = PRESETS[key];
+  }
+
+  rand() { // 再現性のある乱数（xorshift）
+    let x = this.seed;
+    x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+    this.seed = x >>> 0;
+    return this.seed / 4294967296;
+  }
+
+  modeFor(freq) {
+    const m = this.p.modes;
+    for (let i = 0; i < m.length; i++) if (freq < m[i].below) return m[i];
+    return m[m.length - 1];
+  }
+
+  // 速度[km/h]からモーター回転の電気周波数[Hz]
+  rotorFreq(v) {
+    const wheelRps = (v / 3.6) / (Math.PI * this.p.wheelDiameter);
+    return wheelRps * this.p.gearRatio * this.p.polePairs;
+  }
+
+  // 速度に応じた引張力の上限（定トルク → 定出力 → 特性領域）
+  tractionLimit(v) {
+    const v1 = this.p.constTorqueUntil, v2 = this.p.constPowerUntil;
+    if (v <= v1) return 1;
+    if (v <= v2) return v1 / v;
+    return (v1 * v2) / (v * v);
+  }
+
+  // 1ブロックごとの運動計算
+  updatePhysics(dt) {
+    const p = this.p;
+    const target = this.notch / 5;
+    const jerk = 1.2; // トルクの立ち上がり速さ [1/s]
+    const d = target - this.torque;
+    this.torque += Math.max(-jerk * dt, Math.min(jerk * dt, d));
+
+    let accel = 0; // km/h/s
+    let gateTarget = 0;
+    if (this.torque > 0.001) {
+      accel = p.maxAccel * this.torque * this.tractionLimit(this.speed);
+      gateTarget = 1;
+    } else if (this.torque < -0.001) {
+      accel = p.maxDecel * this.torque; // ブレーキ力そのものは空制で補うので一定
+      gateTarget = (this.speed > p.regenCutoff) ? 1 : 0;
+    }
+    // 走行抵抗（km/h/s）
+    const resist = this.speed > 0 ? 0.03 + 0.000022 * this.speed * this.speed : 0;
+    this.speed += (accel - resist) * dt;
+    if (this.speed < 0) this.speed = 0;
+    if (this.speed === 0 && this.torque <= 0) gateTarget = 0;
+    if (this.notch === 0 && Math.abs(this.torque) < 0.02) gateTarget = 0;
+    this.gateTarget = gateTarget;
+  }
+
+  // インバーター周波数（すべりを含む）と変調率を求める
+  inverterState() {
+    const p = this.p;
+    const fr = this.rotorFreq(this.speed);
+    const load = Math.abs(this.torque);
+    let slip = 0;
+    if (p.motor === 'IM') {
+      // 定出力域以降は弱め界磁ですべりが増える
+      const over = Math.max(1, this.speed / p.constTorqueUntil);
+      slip = p.slipFreq * load * Math.min(over, 2.2) * Math.sign(this.torque);
+    }
+    const freq = Math.max(0, fr + slip);
+    // V/f一定：1パルス到達点で変調率が最大。
+    // 正弦波-三角波比較の振幅で、1.0 を超えると過変調（広域3パルス）
+    const amp = Math.min(1.35, 1.27 * freq / p.oneP);
+    return { freq, amp, fr };
+  }
+
+  render(outL, outR, n) {
+    const dt = n / this.sr;
+    this.updatePhysics(dt);
+    const st = this.inverterState();
+    const mode = this.modeFor(st.freq);
+    const p = this.p;
+    const os = this.os;
+    const dts = 1 / (this.sr * os);
+    const amp = st.amp;
+    // 指令電圧の基本波振幅（過変調・1パルスで 4/π に近づく）
+    const fundAmp = mode.type === 'one' ? 4 / Math.PI
+      : amp <= 1 ? amp : Math.min(4 / Math.PI, 1 + (amp - 1) * 0.8);
+    const dTheta = TAU * st.freq * dts;
+    const leak = TAU * 15 * dts;      // 電流のドリフト防止
+    const load = 0.35 + 0.65 * Math.abs(this.torque);
+    const invGain = 1800 * load * (this.layers.inverter ? 1 : 0);
+
+    // 歯車・走行音のパラメータ
+    const motorRps = st.fr / p.polePairs;
+    const meshFreq = motorRps * p.pinionTeeth;
+    const vNorm = this.speed / 100;
+    const gearAmp = this.layers.gear ? 0.012 * Math.min(1.5, vNorm) * (0.4 + 0.6 * Math.abs(this.torque)) : 0;
+    const rollAmp = this.layers.rolling ? 0.05 * Math.pow(Math.min(1.4, vNorm), 1.3) : 0;
+    const rollCut = Math.min(0.5, TAU * (180 + this.speed * 6) / this.sr);
+    const rumbleCut = TAU * 70 / this.sr;
+    const hpCoef = Math.exp(-TAU * 120 / this.sr); // 放射効率を模した高域通過
+
+    let carrierShown = 0;
+    for (let i = 0; i < n; i++) {
+      // ゲートの平滑化
+      this.gate += (this.gateTarget - this.gate) * 0.002;
+      let accA = 0, accB = 0;
+      if (this.gate > 1e-4) {
+        for (let k = 0; k < os; k++) {
+          this.theta += dTheta;
+          if (this.theta > TAU) this.theta -= TAU;
+          const th = this.theta;
+          const sA = Math.sin(th), sB = Math.sin(th - TAU / 3), sC = Math.sin(th + TAU / 3);
+          let lA, lB, lC;
+          if (mode.type === 'one') {
+            lA = sA >= 0 ? 1 : -1; lB = sB >= 0 ? 1 : -1; lC = sC >= 0 ? 1 : -1;
+          } else {
+            let tri;
+            if (mode.type === 'async') {
+              this.carrierPhase += this.carrierNow * dts;
+              if (this.carrierPhase >= 1) {
+                this.carrierPhase -= 1;
+                // スペクトラム拡散：キャリア1周期ごとに周波数をランダムに揺らす
+                this.carrierNow = mode.carrier + mode.spread * (this.rand() * 2 - 1);
+              }
+              const x = this.carrierPhase;
+              tri = 4 * Math.abs(x - 0.5) - 1;
+            } else {
+              // 同期：信号波の位相にキャリアを固定（1/4波対称になる位置合わせ）
+              let x = (mode.pulses * th) / TAU + 0.25;
+              x -= Math.floor(x);
+              tri = 4 * Math.abs(x - 0.5) - 1;
+            }
+            lA = amp * sA > tri ? 1 : -1;
+            lB = amp * sB > tri ? 1 : -1;
+            lC = amp * sC > tri ? 1 : -1;
+          }
+          // 相電圧（中性点基準）から基本波を引いた高調波電圧を積分 → 高調波電流
+          const vA = (2 * lA - lB - lC) / 3;
+          const vB = (2 * lB - lA - lC) / 3;
+          this.iA += (vA - fundAmp * sA) * dts - this.iA * leak;
+          this.iB += (vB - fundAmp * sB) * dts - this.iB * leak;
+          accA += this.iA; accB += this.iB;
+        }
+        accA /= os; accB /= os;
+      } else {
+        // ゲートオフ中は電流を減衰
+        this.iA *= 0.99; this.iB *= 0.99;
+        this.theta += dTheta * os;
+        if (this.theta > TAU) this.theta -= TAU;
+      }
+      // 高域通過（1次）
+      const xA = accA * invGain * this.gate, xB = accB * invGain * this.gate;
+      this.hpA = hpCoef * (this.hpA + xA - this.hpXA); this.hpXA = xA;
+      this.hpB = hpCoef * (this.hpB + xB - this.hpXB); this.hpXB = xB;
+      let inv = this.hpA * 0.75 + this.hpB * 0.25;
+      let inv2 = this.hpA * 0.25 + this.hpB * 0.75;
+
+      // 歯車のかみ合い音
+      this.gearPhase += TAU * meshFreq / this.sr;
+      if (this.gearPhase > TAU) this.gearPhase -= TAU;
+      const gear = gearAmp * (Math.sin(this.gearPhase) + 0.35 * Math.sin(2 * this.gearPhase + 0.7));
+
+      // 走行音（帯域制限ノイズ＋低いうなり）
+      const nz = this.noiseLP;
+      const w1 = this.rand() * 2 - 1, w2 = this.rand() * 2 - 1;
+      nz[0] += (w1 - nz[0]) * rollCut; nz[1] += (nz[0] - nz[1]) * rollCut;
+      nz[2] += (w2 - nz[2]) * rollCut; nz[3] += (nz[2] - nz[3]) * rollCut;
+      this.rumble[0] += (w1 - this.rumble[0]) * rumbleCut;
+      this.rumble[1] += (w2 - this.rumble[1]) * rumbleCut;
+      const rollL = rollAmp * (nz[1] * 2.2 + this.rumble[0] * 6);
+      const rollR = rollAmp * (nz[3] * 2.2 + this.rumble[1] * 6);
+
+      const l = (inv + gear + rollL) * this.volume;
+      const r = (inv2 + gear + rollR) * this.volume;
+      outL[i] = Math.tanh(l);
+      outR[i] = Math.tanh(r);
+    }
+    if (mode.type === 'async') carrierShown = this.carrierNow;
+    else if (mode.type === 'sync') carrierShown = mode.pulses * st.freq;
+    else carrierShown = st.freq;
+    const on = this.gate > 0.05;
+    this.status = {
+      speed: this.speed,
+      freq: on ? st.freq : 0,
+      carrier: on ? carrierShown : 0,
+      mode: on ? (mode.type === 'async' ? '非同期' : mode.type === 'sync' ? mode.pulses + 'P' : '1P') : '-',
+      rpm: (st.fr / p.polePairs) * 60,
+      torque: this.torque,
+      gate: on,
+    };
+  }
+}
+</script>
+
+<script id="dsp-worklet" type="text/plain">
+class VVVFProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.engine = new VVVFEngine(sampleRate);
+    this.count = 0;
+    this.port.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'notch') this.engine.notch = m.value;
+      else if (m.type === 'speed') this.engine.speed = m.value;
+      else if (m.type === 'volume') this.engine.volume = m.value;
+      else if (m.type === 'layers') Object.assign(this.engine.layers, m.value);
+      else if (m.type === 'preset') this.engine.setPreset(m.value);
+    };
+  }
+  process(inputs, outputs) {
+    const out = outputs[0];
+    const L = out[0], R = out[1] || out[0];
+    this.engine.render(L, R, L.length);
+    if (++this.count % 12 === 0) this.port.postMessage(this.engine.status);
+    return true;
+  }
+}
+registerProcessor('vvvf-processor', VVVFProcessor);
+</script>
+
+<!-- ==================== 画面側 ==================== -->
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const coreSrc = $('dsp-core').textContent;
+  // 画面側でもプリセット表とグラフ計算に同じコードを使う
+  const Core = new Function(coreSrc + '; return { PRESETS, VVVFEngine };')();
+
+  let ctx = null, node = null, playing = false;
+  let notch = 0;
+  let status = { speed: 0, freq: 0, carrier: 0, mode: '-', rpm: 0, torque: 0, gate: false };
+  let presetKey = 'mitsubishi_igbt';
+
+  // プリセット選択
+  for (const [k, p] of Object.entries(Core.PRESETS)) {
+    const o = document.createElement('option');
+    o.value = k; o.textContent = p.name; $('preset').appendChild(o);
+  }
+  $('preset').onchange = (e) => {
+    presetKey = e.target.value;
+    send({ type: 'preset', value: presetKey });
+    drawGraph();
+  };
+
+  // マスコン
+  const labels = ['B5', 'B4', 'B3', 'B2', 'B1', 'N', 'P1', 'P2', 'P3', 'P4', 'P5'];
+  labels.forEach((t, i) => {
+    const b = document.createElement('button');
+    const v = i - 5;
+    b.textContent = t;
+    b.className = v < 0 ? 'b' : v > 0 ? 'p' : 'n';
+    b.dataset.v = v;
+    b.onclick = () => setNotch(v);
+    $('notches').appendChild(b);
+  });
+  function setNotch(v) {
+    notch = Math.max(-5, Math.min(5, v));
+    for (const b of $('notches').children) b.classList.toggle('on', +b.dataset.v === notch);
+    $('notchLabel').textContent = labels[notch + 5];
+    send({ type: 'notch', value: notch });
+  }
+  setNotch(0);
+
+  function send(m) { if (node) node.port.postMessage(m); }
+
+  async function start() {
+    if (!ctx) {
+      ctx = new AudioContext({ latencyHint: 'playback', sampleRate: 48000 });
+      const src = coreSrc + $('dsp-worklet').textContent;
+      try {
+        const blob = new Blob([src], { type: 'application/javascript' });
+        await ctx.audioWorklet.addModule(URL.createObjectURL(blob));
+      } catch (err) {
+        // ローカルファイル（file://）で開いたときは blob が使えないブラウザがあるので data URL で読み込む
+        const b64 = btoa(unescape(encodeURIComponent(src)));
+        await ctx.audioWorklet.addModule('data:text/javascript;base64,' + b64);
+      }
+      node = new AudioWorkletNode(ctx, 'vvvf-processor', { outputChannelCount: [2] });
+      node.port.onmessage = (e) => { status = e.data; };
+      node.connect(ctx.destination);
+      send({ type: 'preset', value: presetKey });
+      send({ type: 'notch', value: notch });
+      send({ type: 'volume', value: +$('vol').value });
+      sendLayers();
+    }
+    await ctx.resume();
+    playing = true;
+    $('play').textContent = '❚❚ 一時停止';
+    $('status').textContent = ctx.sampleRate / 1000 + ' kHz / STEREO';
+  }
+  async function stop() {
+    if (ctx) await ctx.suspend();
+    playing = false;
+    $('play').textContent = '▶ 再生';
+    $('status').textContent = '停止中';
+  }
+  $('play').onclick = () => (playing ? stop() : start());
+  $('vol').oninput = (e) => send({ type: 'volume', value: +e.target.value });
+  function sendLayers() {
+    send({ type: 'layers', value: { inverter: $('lInv').checked, gear: $('lGear').checked, rolling: $('lRoll').checked } });
+  }
+  ['lInv', 'lGear', 'lRoll'].forEach((id) => ($(id).onchange = sendLayers));
+
+  let dragging = false;
+  $('speedSlider').addEventListener('pointerdown', () => (dragging = true));
+  window.addEventListener('pointerup', () => (dragging = false));
+  $('speedSlider').oninput = (e) => {
+    send({ type: 'speed', value: +e.target.value });
+    status.speed = +e.target.value;
+  };
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'SELECT') return;
+    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { setNotch(notch + 1); e.preventDefault(); }
+    else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { setNotch(notch - 1); e.preventDefault(); }
+    else if (e.key === 'n' || e.key === 'N') setNotch(0);
+    else if (e.key === ' ') { playing ? stop() : start(); e.preventDefault(); }
+  });
+
+  // 変調パターンのグラフ（全トルク力行時のキャリア周波数を速度ごとに描く）
+  const g = $('graph'), gc = g.getContext('2d');
+  let curve = [];
+  function buildCurve() {
+    const e = new Core.VVVFEngine(48000, presetKey);
+    e.torque = 1;
+    curve = [];
+    for (let v = 0; v <= 130; v += 0.25) {
+      e.speed = v;
+      const s = e.inverterState();
+      const m = e.modeFor(s.freq);
+      const c = m.type === 'async' ? m.carrier : m.type === 'sync' ? m.pulses * s.freq : s.freq;
+      curve.push([v, c, m]);
+    }
+  }
+  const X = (v) => 40 + (v / 130) * (g.width - 60);
+  const Y = (f) => g.height - 26 - (f / 1000) * (g.height - 44);
+  const base = document.createElement('canvas'); // 静的部分のキャッシュ
+  base.width = g.width; base.height = g.height;
+  function drawGraph() {
+    buildCurve();
+    const gc = base.getContext('2d');
+    gc.clearRect(0, 0, g.width, g.height);
+    gc.font = '11px ui-monospace, monospace';
+    gc.strokeStyle = '#2c3034'; gc.fillStyle = '#8a9096'; gc.lineWidth = 1;
+    for (let f = 0; f <= 1000; f += 250) {
+      gc.beginPath(); gc.moveTo(X(0), Y(f)); gc.lineTo(X(130), Y(f)); gc.stroke();
+      gc.fillText(f, 4, Y(f) + 4);
+    }
+    for (let v = 0; v <= 130; v += 20) gc.fillText(v, X(v) - 6, g.height - 8);
+    gc.strokeStyle = '#c6f432'; gc.lineWidth = 2; gc.beginPath();
+    curve.forEach(([v, c], i) => (i ? gc.lineTo(X(v), Y(c)) : gc.moveTo(X(v), Y(c))));
+    gc.stroke();
+    // モード名
+    let last = null;
+    gc.fillStyle = '#c6f432';
+    for (const [v, , m] of curve) {
+      if (m !== last) {
+        const t = m.type === 'async' ? `非同期 ${m.carrier}Hz±${m.spread}` : m.type === 'sync' ? `${m.pulses}P` : '1P';
+        gc.fillText(t, X(v) + 4, 14);
+        last = m;
+      }
+    }
+  }
+  drawGraph();
+
+  function frame() {
+    const s = status;
+    if (!dragging) $('speedSlider').value = s.speed;
+    $('speed').innerHTML = s.speed.toFixed(1) + '<small>km/h</small>';
+    $('freq').textContent = s.freq.toFixed(1) + ' Hz';
+    $('carrier').textContent = s.gate ? Math.round(s.carrier) + ' Hz' : '-';
+    $('mode').textContent = s.mode;
+    $('rpm').textContent = Math.round(s.rpm).toLocaleString() + ' rpm';
+    const badge = $('stateBadge');
+    if (s.torque > 0.01) { badge.textContent = '力行中'; badge.className = 'badge power'; }
+    else if (s.torque < -0.01) { badge.textContent = s.gate ? 'ブレーキ（回生）' : 'ブレーキ（空制）'; badge.className = 'badge brake'; }
+    else { badge.textContent = s.speed > 0.05 ? '惰行' : '停車'; badge.className = 'badge'; }
+    gc.clearRect(0, 0, g.width, g.height);
+    gc.drawImage(base, 0, 0);
+    if (s.gate) {
+      gc.fillStyle = '#ffffff';
+      gc.beginPath(); gc.arc(X(s.speed), Y(Math.min(1000, s.carrier)), 5, 0, Math.PI * 2); gc.fill();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
